@@ -49,6 +49,20 @@
             color: var(--text-main);
             line-height: 1.55;
             min-height: 100vh;
+            -webkit-user-select: none;
+            user-select: none;
+        }
+
+        /* Selectie wel toestaan waar leerlingen dit echt nodig hebben */
+        input,
+        textarea,
+        .flag-pill,
+        .data-table,
+        .code-inline,
+        .sql-code,
+        .compare-code {
+            -webkit-user-select: text;
+            user-select: text;
         }
 
         /* =====================================================================
@@ -772,6 +786,30 @@
             font-size: 0.82rem;
             color: var(--text-light);
         }
+
+        /* Subtiele melding bij inspectie-poging */
+        .guard-toast {
+            position: fixed;
+            bottom: 1.25rem;
+            right: 1.25rem;
+            background-color: #0f172a;
+            color: #f8fafc;
+            border: 1px solid #334155;
+            border-radius: var(--radius-sm);
+            padding: 0.65rem 1rem;
+            font-size: 0.83rem;
+            box-shadow: 0 10px 24px rgba(15, 23, 42, 0.25);
+            z-index: 100;
+            opacity: 0;
+            pointer-events: none;
+            transform: translateY(8px);
+            transition: opacity 0.2s ease, transform 0.2s ease;
+        }
+
+        .guard-toast.show {
+            opacity: 1;
+            transform: translateY(0);
+        }
     </style>
 </head>
 <body>
@@ -885,9 +923,7 @@
         ================================================================== -->
         <section class="modules-grid" aria-label="SQL-Injectie Modules">
 
-            <!-- =============================================================
-                 MODULE 1: BEHEERDERSLOGIN (BASIS OR-INJECTIE)
-            ============================================================== -->
+            <!-- MODULE 1: BEHEERDERSLOGIN -->
             <article class="card" id="card-1">
                 <div class="card-header">
                     <div>
@@ -942,9 +978,7 @@
                 </div>
             </article>
 
-            <!-- =============================================================
-                 MODULE 2: PRODUCTCATALOGUS (VERBORGEN RIJEN TONEN)
-            ============================================================== -->
+            <!-- MODULE 2: PRODUCTCATALOGUS -->
             <article class="card" id="card-2">
                 <div class="card-header">
                     <div>
@@ -995,9 +1029,7 @@
                 </div>
             </article>
 
-            <!-- =============================================================
-                 MODULE 3: DIRECTIE-PORTAAL (GERICHT INLOGGEN MET --)
-            ============================================================== -->
+            <!-- MODULE 3: DIRECTIE-PORTAAL -->
             <article class="card" id="card-3">
                 <div class="card-header">
                     <div>
@@ -1052,9 +1084,7 @@
                 </div>
             </article>
 
-            <!-- =============================================================
-                 MODULE 4: MEDEWERKERS ZOEKEN (UNION SELECT)
-            ============================================================== -->
+            <!-- MODULE 4: MEDEWERKERS ZOEKEN -->
             <article class="card" id="card-4">
                 <div class="card-header">
                     <div>
@@ -1150,621 +1180,9 @@ stmt.bind([user, pass]);</pre>
 
     </main>
 
-    <!-- =====================================================================
-         JAVASCRIPT: SQL.JS DATABASE + ROBUUSTE FALLBACK-ENGINE + UI LOGICA
-    ====================================================================== -->
-    <script>
-        (function () {
-            'use strict';
+    <div id="guard-toast" class="guard-toast" role="status" aria-live="polite"></div>
 
-            /* ---------------------------------------------------------------
-             * 1. INITIALE DATASET (Gebruikt voor zowel sql.js als JS-fallback)
-             * --------------------------------------------------------------- */
-            const SEED_DATA = {
-                gebruikers: [
-                    { id: 1, gebruikersnaam: 'admin',     wachtwoord: 'Sup3rG3h31m!99', rol: 'beheerder',  geheim: 'CTF{sql_l0g1n_0mz31ld}' },
-                    { id: 2, gebruikersnaam: 'stage',     wachtwoord: 'stage123',       rol: 'stagiair',   geheim: 'Geen bijzonderheden' },
-                    { id: 3, gebruikersnaam: 'directeur', wachtwoord: 'D1r3ct13_2026#', rol: 'directeur',  geheim: 'CTF{c0mm3nt44r_g3bru1kt}' },
-                    { id: 4, gebruikersnaam: 'lisa',      wachtwoord: 'katje2025',      rol: 'medewerker', geheim: 'Geen bijzonderheden' }
-                ],
-                producten: [
-                    { id: 1, naam: 'CyberPhone X',              categorie: 'Telefoons',   prijs: 699,  zichtbaar: 1, beschrijving: 'Standaard zakelijke smartphone' },
-                    { id: 2, naam: 'CyberBook Air',             categorie: 'Laptops',     prijs: 1199, zichtbaar: 1, beschrijving: 'Lichte werklaptop voor medewerkers' },
-                    { id: 3, naam: 'CyberWatch 2',              categorie: 'Accessoires', prijs: 249,  zichtbaar: 1, beschrijving: 'Smartwatch met meldingen' },
-                    { id: 4, naam: 'Project Quantum (GEHEIM)', categorie: 'Prototype',   prijs: 9999, zichtbaar: 0, beschrijving: 'Geheim prototype! Flag: CTF{v3rb0rg3n_r1j3n_g3v0nd3n}' }
-                ],
-                medewerkers: [
-                    { id: 1, naam: 'Sanne de Vries',    afdeling: 'ICT' },
-                    { id: 2, naam: 'Bram Jansen',       afdeling: 'ICT' },
-                    { id: 3, naam: 'Youssef El Amrani', afdeling: 'HR' },
-                    { id: 4, naam: 'Lotte Bakker',      afdeling: 'Marketing' }
-                ],
-                geheimen: [
-                    { id: 1, titel: 'Kluiscode Hoofdkantoor', waarde: '8492-1104' },
-                    { id: 2, titel: 'Master Flag',            waarde: 'CTF{un10n_s3l3ct_m33st3r}' }
-                ]
-            };
-
-            /* ---------------------------------------------------------------
-             * 2. LOKALE JAVASCRIPT FALLBACK-SQL-ENGINE (Voor offline gebruik)
-             *    Ondersteunt SELECT, WHERE, AND, OR, '--' commentaar, en UNION SELECT.
-             * --------------------------------------------------------------- */
-            const FallbackSQL = (function () {
-                function stripSqlComment(sql) {
-                    let inString = false;
-                    for (let i = 0; i < sql.length; i++) {
-                        if (sql[i] === "'") {
-                            inString = !inString;
-                        } else if (!inString && sql[i] === '-' && sql[i + 1] === '-') {
-                            return sql.slice(0, i).trim();
-                        }
-                    }
-                    if (inString) {
-                        throw new Error('unrecognized token: niet-afgesloten aanhalingsteken (\')');
-                    }
-                    return sql.trim();
-                }
-
-                function evalAtom(expr, row) {
-                    const trimmed = expr.trim().replace(/^\((.*)\)$/, '$1').trim();
-                    const eqMatch = trimmed.match(/^(.+?)\s*=\s*(.+)$/);
-                    if (!eqMatch) {
-                        if (/^(1|true)$/i.test(trimmed)) return true;
-                        if (/^(0|false)$/i.test(trimmed)) return false;
-                        throw new Error('near "' + trimmed + '": syntax error');
-                    }
-                    const left = resolveOperand(eqMatch[1].trim(), row);
-                    const right = resolveOperand(eqMatch[2].trim(), row);
-                    return String(left) === String(right);
-                }
-
-                function resolveOperand(token, row) {
-                    if (/^'(.*)'$/.test(token)) {
-                        return token.slice(1, -1);
-                    }
-                    if (/^-?\d+(\.\d+)?$/.test(token)) {
-                        return Number(token);
-                    }
-                    if (Object.prototype.hasOwnProperty.call(row, token)) {
-                        return row[token];
-                    }
-                    throw new Error('no such column: ' + token);
-                }
-
-                function splitTopLevel(str, keywordRegex) {
-                    const parts = [];
-                    let inString = false;
-                    let current = '';
-                    let i = 0;
-                    while (i < str.length) {
-                        if (str[i] === "'") {
-                            inString = !inString;
-                            current += str[i];
-                            i++;
-                            continue;
-                        }
-                        if (!inString) {
-                            const sub = str.slice(i);
-                            const m = sub.match(keywordRegex);
-                            if (m) {
-                                parts.push(current.trim());
-                                current = '';
-                                i += m[0].length;
-                                continue;
-                            }
-                        }
-                        current += str[i];
-                        i++;
-                    }
-                    parts.push(current.trim());
-                    return parts;
-                }
-
-                function evalWhere(whereClause, row) {
-                    if (!whereClause) return true;
-                    const orParts = splitTopLevel(whereClause, /^\s+OR\s+/i);
-                    for (let i = 0; i < orParts.length; i++) {
-                        const andParts = splitTopLevel(orParts[i], /^\s+AND\s+/i);
-                        let andResult = true;
-                        for (let j = 0; j < andParts.length; j++) {
-                            if (!evalAtom(andParts[j], row)) {
-                                andResult = false;
-                                break;
-                            }
-                        }
-                        if (andResult) return true;
-                    }
-                    return false;
-                }
-
-                function executeSingleSelect(query) {
-                    const match = query.match(/^SELECT\s+(.+?)\s+FROM\s+([a-zA-Z_][a-zA-Z0-9_]*)(?:\s+WHERE\s+(.+))?$/i);
-                    if (!match) {
-                        throw new Error('syntax error near "' + query.slice(0, 28) + '"');
-                    }
-                    const colsRaw = match[1].trim();
-                    const tableName = match[2].toLowerCase();
-                    const whereClause = match[3] ? match[3].trim() : '';
-
-                    if (!SEED_DATA[tableName]) {
-                        throw new Error('no such table: ' + tableName);
-                    }
-
-                    const rows = SEED_DATA[tableName];
-                    const allCols = rows.length ? Object.keys(rows[0]) : [];
-                    const selectedCols = colsRaw === '*'
-                        ? allCols
-                        : colsRaw.split(',').map(function (c) { return c.trim(); });
-
-                    selectedCols.forEach(function (col) {
-                        if (!/^'.*'$/.test(col) && !/^\d+$/.test(col) && allCols.indexOf(col) === -1) {
-                            throw new Error('no such column: ' + col);
-                        }
-                    });
-
-                    const filtered = rows.filter(function (row) {
-                        return evalWhere(whereClause, row);
-                    });
-
-                    const values = filtered.map(function (row) {
-                        return selectedCols.map(function (col) {
-                            if (/^'(.*)'$/.test(col)) return col.slice(1, -1);
-                            if (/^\d+$/.test(col)) return Number(col);
-                            return row[col];
-                        });
-                    });
-
-                    return { columns: selectedCols, values: values };
-                }
-
-                return {
-                    exec: function (rawSql) {
-                        const cleaned = stripSqlComment(rawSql).replace(/;+\s*$/, '');
-                        const unionParts = splitTopLevel(cleaned, /^\s+UNION(?:\s+ALL)?\s+/i);
-
-                        const firstResult = executeSingleSelect(unionParts[0]);
-                        let combinedValues = firstResult.values.slice();
-
-                        for (let i = 1; i < unionParts.length; i++) {
-                            const nextResult = executeSingleSelect(unionParts[i]);
-                            if (nextResult.columns.length !== firstResult.columns.length) {
-                                throw new Error('SELECTs to the left and right of UNION do not have the same number of result columns');
-                            }
-                            combinedValues = combinedValues.concat(nextResult.values);
-                        }
-
-                        if (combinedValues.length === 0) return [];
-                        return [{ columns: firstResult.columns, values: combinedValues }];
-                    }
-                };
-            })();
-
-            /* ---------------------------------------------------------------
-             * 3. DATABASE-INITIALISATIE (sql.js WebAssembly + Fallback)
-             * --------------------------------------------------------------- */
-            let activeDb = FallbackSQL;
-            let usingSqliteWasm = false;
-
-            function loadScriptWithTimeout(src, timeoutMs) {
-                return new Promise(function (resolve, reject) {
-                    const script = document.createElement('script');
-                    script.src = src;
-                    script.async = true;
-
-                    const timer = setTimeout(function () {
-                        reject(new Error('CDN timeout'));
-                    }, timeoutMs);
-
-                    script.onload = function () {
-                        clearTimeout(timer);
-                        resolve();
-                    };
-                    script.onerror = function () {
-                        clearTimeout(timer);
-                        reject(new Error('CDN niet bereikbaar'));
-                    };
-                    document.head.appendChild(script);
-                });
-            }
-
-            async function initDatabase() {
-                const statusEl = document.getElementById('db-status');
-                const cdnBase = 'https://cdnjs.cloudflare.com/ajax/libs/sql.js/1.10.3/';
-
-                try {
-                    await loadScriptWithTimeout(cdnBase + 'sql-wasm.js', 4000);
-                    if (typeof window.initSqlJs !== 'function') {
-                        throw new Error('initSqlJs niet gevonden');
-                    }
-
-                    const SQL = await window.initSqlJs({
-                        locateFile: function (file) {
-                            return cdnBase + file;
-                        }
-                    });
-
-                    const db = new SQL.Database();
-                    db.run(`
-                        CREATE TABLE gebruikers (id INTEGER PRIMARY KEY, gebruikersnaam TEXT, wachtwoord TEXT, rol TEXT, geheim TEXT);
-                        CREATE TABLE producten (id INTEGER PRIMARY KEY, naam TEXT, categorie TEXT, prijs INTEGER, zichtbaar INTEGER, beschrijving TEXT);
-                        CREATE TABLE medewerkers (id INTEGER PRIMARY KEY, naam TEXT, afdeling TEXT);
-                        CREATE TABLE geheimen (id INTEGER PRIMARY KEY, titel TEXT, waarde TEXT);
-                    `);
-
-                    const insUser = db.prepare('INSERT INTO gebruikers VALUES (?, ?, ?, ?, ?)');
-                    SEED_DATA.gebruikers.forEach(function (r) {
-                        insUser.run([r.id, r.gebruikersnaam, r.wachtwoord, r.rol, r.geheim]);
-                    });
-                    insUser.free();
-
-                    const insProd = db.prepare('INSERT INTO producten VALUES (?, ?, ?, ?, ?, ?)');
-                    SEED_DATA.producten.forEach(function (r) {
-                        insProd.run([r.id, r.naam, r.categorie, r.prijs, r.zichtbaar, r.beschrijving]);
-                    });
-                    insProd.free();
-
-                    const insEmp = db.prepare('INSERT INTO medewerkers VALUES (?, ?, ?)');
-                    SEED_DATA.medewerkers.forEach(function (r) {
-                        insEmp.run([r.id, r.naam, r.afdeling]);
-                    });
-                    insEmp.free();
-
-                    const insSec = db.prepare('INSERT INTO geheimen VALUES (?, ?, ?)');
-                    SEED_DATA.geheimen.forEach(function (r) {
-                        insSec.run([r.id, r.titel, r.waarde]);
-                    });
-                    insSec.free();
-
-                    activeDb = db;
-                    usingSqliteWasm = true;
-                    statusEl.textContent = 'DB: SQLite (WASM)';
-                    statusEl.classList.add('ready');
-                } catch (err) {
-                    activeDb = FallbackSQL;
-                    usingSqliteWasm = false;
-                    statusEl.textContent = 'DB: Lokale JS-engine';
-                    statusEl.classList.add('ready');
-                }
-            }
-
-            /* ---------------------------------------------------------------
-             * 4. HULPFUNCTIES VOOR VEILIGE HTML & TABELWEERGAVE
-             * --------------------------------------------------------------- */
-            function escapeHtml(str) {
-                return String(str)
-                    .replace(/&/g, '&amp;')
-                    .replace(/</g, '&lt;')
-                    .replace(/>/g, '&gt;')
-                    .replace(/"/g, '&quot;')
-                    .replace(/'/g, '&#39;');
-            }
-
-            function renderTable(columns, values) {
-                const headers = columns.map(function (c) {
-                    return '<th>' + escapeHtml(c) + '</th>';
-                }).join('');
-
-                const rows = values.map(function (row) {
-                    const cells = row.map(function (cell) {
-                        return '<td>' + escapeHtml(cell) + '</td>';
-                    }).join('');
-                    return '<tr>' + cells + '</tr>';
-                }).join('');
-
-                return '<div class="table-wrap"><table class="data-table"><thead><tr>' + headers + '</tr></thead><tbody>' + rows + '</tbody></table></div>';
-            }
-
-            function renderSqlError(err) {
-                return '<div class="alert alert-danger"><strong>SQL-fout:</strong> ' + escapeHtml(err.message || err) + '<br><span style="font-size:0.78rem;">Controleer je aanhalingstekens of SQL-syntax in het zwarte query-blok hierboven.</span></div>';
-            }
-
-            function runQuery(sql) {
-                return activeDb.exec(sql);
-            }
-
-            /* ---------------------------------------------------------------
-             * 5. LIVE SQL-QUERY PREVIEWS (MET INPUT-HIGHLIGHTING)
-             * --------------------------------------------------------------- */
-            function updatePreview1() {
-                const u = escapeHtml(document.getElementById('m1-user').value);
-                const p = escapeHtml(document.getElementById('m1-pass').value);
-                document.getElementById('sql-preview-1').innerHTML =
-                    '<span class="sql-kw">SELECT</span> * <span class="sql-kw">FROM</span> gebruikers ' +
-                    '<span class="sql-kw">WHERE</span> gebruikersnaam = \'<span class="sql-input-hl">' + u + '</span>\' ' +
-                    '<span class="sql-kw">AND</span> wachtwoord = \'<span class="sql-input-hl">' + p + '</span>\'';
-            }
-
-            function updatePreview2() {
-                const q = escapeHtml(document.getElementById('m2-search').value);
-                document.getElementById('sql-preview-2').innerHTML =
-                    '<span class="sql-kw">SELECT</span> naam, categorie, prijs, beschrijving <span class="sql-kw">FROM</span> producten ' +
-                    '<span class="sql-kw">WHERE</span> naam = \'<span class="sql-input-hl">' + q + '</span>\' ' +
-                    '<span class="sql-kw">AND</span> zichtbaar = 1';
-            }
-
-            function updatePreview3() {
-                const u = escapeHtml(document.getElementById('m3-user').value);
-                const p = escapeHtml(document.getElementById('m3-pass').value);
-                document.getElementById('sql-preview-3').innerHTML =
-                    '<span class="sql-kw">SELECT</span> * <span class="sql-kw">FROM</span> gebruikers ' +
-                    '<span class="sql-kw">WHERE</span> gebruikersnaam = \'<span class="sql-input-hl">' + u + '</span>\' ' +
-                    '<span class="sql-kw">AND</span> wachtwoord = \'<span class="sql-input-hl">' + p + '</span>\'';
-            }
-
-            function updatePreview4() {
-                const d = escapeHtml(document.getElementById('m4-dept').value);
-                document.getElementById('sql-preview-4').innerHTML =
-                    '<span class="sql-kw">SELECT</span> naam, afdeling <span class="sql-kw">FROM</span> medewerkers ' +
-                    '<span class="sql-kw">WHERE</span> afdeling = \'<span class="sql-input-hl">' + d + '</span>\'';
-            }
-
-            /* ---------------------------------------------------------------
-             * 6. MODULE-HANDLERS (ONVEILIGE QUERIES VOOR EDUCATIEVE DEMO)
-             * --------------------------------------------------------------- */
-            function setupModules() {
-                // Live updates tijdens typen
-                ['m1-user', 'm1-pass'].forEach(function (id) {
-                    document.getElementById(id).addEventListener('input', updatePreview1);
-                });
-                document.getElementById('m2-search').addEventListener('input', updatePreview2);
-                ['m3-user', 'm3-pass'].forEach(function (id) {
-                    document.getElementById(id).addEventListener('input', updatePreview3);
-                });
-                document.getElementById('m4-dept').addEventListener('input', updatePreview4);
-
-                updatePreview1();
-                updatePreview2();
-                updatePreview3();
-                updatePreview4();
-
-                // Module 1: Beheerderslogin
-                document.getElementById('form-1').addEventListener('submit', function (e) {
-                    e.preventDefault();
-                    const user = document.getElementById('m1-user').value;
-                    const pass = document.getElementById('m1-pass').value;
-                    const out = document.getElementById('result-1');
-
-                    const sql = "SELECT * FROM gebruikers WHERE gebruikersnaam = '" + user + "' AND wachtwoord = '" + pass + "'";
-                    try {
-                        const res = runQuery(sql);
-                        if (res.length > 0 && res[0].values.length > 0) {
-                            const cols = res[0].columns;
-                            const firstRow = res[0].values[0];
-                            const idxName = cols.indexOf('gebruikersnaam');
-                            const idxRole = cols.indexOf('rol');
-                            const idxSecret = cols.indexOf('geheim');
-
-                            out.innerHTML =
-                                '<div class="alert alert-success">' +
-                                '<strong>Ingelogd als:</strong> ' + escapeHtml(firstRow[idxName]) + ' (' + escapeHtml(firstRow[idxRole]) + ')<br>' +
-                                '<span>Geheim bericht:</span><br>' +
-                                '<span class="flag-pill">' + escapeHtml(firstRow[idxSecret]) + '</span>' +
-                                '</div>';
-                        } else {
-                            out.innerHTML = '<div class="alert alert-warning">Inloggen mislukt: geen overeenkomende gebruiker gevonden.</div>';
-                        }
-                    } catch (err) {
-                        out.innerHTML = renderSqlError(err);
-                    }
-                });
-
-                // Module 2: Productcatalogus
-                document.getElementById('form-2').addEventListener('submit', function (e) {
-                    e.preventDefault();
-                    const term = document.getElementById('m2-search').value;
-                    const out = document.getElementById('result-2');
-
-                    const sql = "SELECT naam, categorie, prijs, beschrijving FROM producten WHERE naam = '" + term + "' AND zichtbaar = 1";
-                    try {
-                        const res = runQuery(sql);
-                        if (res.length > 0 && res[0].values.length > 0) {
-                            out.innerHTML = renderTable(res[0].columns, res[0].values);
-                        } else {
-                            out.innerHTML = '<div class="alert alert-info">Geen zichtbare producten gevonden voor deze zoekopdracht.</div>';
-                        }
-                    } catch (err) {
-                        out.innerHTML = renderSqlError(err);
-                    }
-                });
-
-                // Module 3: Directie-portaal
-                document.getElementById('form-3').addEventListener('submit', function (e) {
-                    e.preventDefault();
-                    const user = document.getElementById('m3-user').value;
-                    const pass = document.getElementById('m3-pass').value;
-                    const out = document.getElementById('result-3');
-
-                    const sql = "SELECT * FROM gebruikers WHERE gebruikersnaam = '" + user + "' AND wachtwoord = '" + pass + "'";
-                    try {
-                        const res = runQuery(sql);
-                        if (res.length > 0 && res[0].values.length > 0) {
-                            const cols = res[0].columns;
-                            const firstRow = res[0].values[0];
-                            const username = firstRow[cols.indexOf('gebruikersnaam')];
-                            const role = firstRow[cols.indexOf('rol')];
-                            const secret = firstRow[cols.indexOf('geheim')];
-
-                            if (role === 'directeur') {
-                                out.innerHTML =
-                                    '<div class="alert alert-success">' +
-                                    '<strong>Welkom in het Directie-dashboard!</strong><br>' +
-                                    '<span class="flag-pill">' + escapeHtml(secret) + '</span>' +
-                                    '</div>';
-                            } else {
-                                out.innerHTML =
-                                    '<div class="alert alert-warning">' +
-                                    'Je bent ingelogd als <strong>' + escapeHtml(username) + '</strong>, maar voor dit portaal heb je het account <strong>directeur</strong> nodig! ' +
-                                    'Tip: gebruik <span class="code-inline">--</span> om het wachtwoord-gedeelte uit te schakelen.' +
-                                    '</div>';
-                            }
-                        } else {
-                            out.innerHTML = '<div class="alert alert-warning">Geen toegang: onjuiste combinatie van gebruikersnaam en wachtwoord.</div>';
-                        }
-                    } catch (err) {
-                        out.innerHTML = renderSqlError(err);
-                    }
-                });
-
-                // Module 4: Medewerkers zoeken
-                document.getElementById('form-4').addEventListener('submit', function (e) {
-                    e.preventDefault();
-                    const dept = document.getElementById('m4-dept').value;
-                    const out = document.getElementById('result-4');
-
-                    const sql = "SELECT naam, afdeling FROM medewerkers WHERE afdeling = '" + dept + "'";
-                    try {
-                        const res = runQuery(sql);
-                        if (res.length > 0 && res[0].values.length > 0) {
-                            out.innerHTML = renderTable(res[0].columns, res[0].values);
-                        } else {
-                            out.innerHTML = '<div class="alert alert-info">Geen medewerkers gevonden voor deze afdeling (probeer ICT, HR of Marketing).</div>';
-                        }
-                    } catch (err) {
-                        out.innerHTML = renderSqlError(err);
-                    }
-                });
-            }
-
-            /* ---------------------------------------------------------------
-             * 7. FLAG-VALIDATIE, VOORTGANG & SCHEMA-TOGGLE
-             * --------------------------------------------------------------- */
-            const STORAGE_KEY = 'novatech_sqli_vwo5_solved';
-            const EXPECTED_FLAGS = {
-                1: 'ctf{sql_l0g1n_0mz31ld}',
-                2: 'ctf{v3rb0rg3n_r1j3n_g3v0nd3n}',
-                3: 'ctf{c0mm3nt44r_g3bru1kt}',
-                4: 'ctf{un10n_s3l3ct_m33st3r}'
-            };
-
-            let solvedSet = new Set();
-
-            function loadProgress() {
-                try {
-                    const raw = localStorage.getItem(STORAGE_KEY);
-                    if (raw) {
-                        const arr = JSON.parse(raw);
-                        if (Array.isArray(arr)) {
-                            arr.forEach(function (id) {
-                                if (EXPECTED_FLAGS[id]) solvedSet.add(id);
-                            });
-                        }
-                    }
-                } catch (err) {
-                    // Negeer storage-fouten in beperkte iframes
-                }
-                refreshProgressUI();
-            }
-
-            function saveProgress() {
-                try {
-                    localStorage.setItem(STORAGE_KEY, JSON.stringify(Array.from(solvedSet)));
-                } catch (err) {
-                    // Negeer storage-fouten
-                }
-            }
-
-            function refreshProgressUI() {
-                const count = solvedSet.size;
-                const percent = Math.round((count / 4) * 100);
-
-                document.getElementById('header-count-num').textContent = String(count);
-                document.getElementById('progress-count-text').textContent = String(count);
-                document.getElementById('progress-percent-text').textContent = percent + '%';
-                document.getElementById('progress-fill').style.width = percent + '%';
-                document.getElementById('progress-bar-role').setAttribute('aria-valuenow', String(count));
-
-                const headerCounter = document.getElementById('header-counter');
-                const celebration = document.getElementById('celebration-banner');
-
-                if (count === 4) {
-                    headerCounter.classList.add('complete');
-                    celebration.classList.remove('hidden');
-                } else {
-                    headerCounter.classList.remove('complete');
-                    celebration.classList.add('hidden');
-                }
-
-                [1, 2, 3, 4].forEach(function (id) {
-                    const card = document.getElementById('card-' + id);
-                    const badge = document.getElementById('status-' + id);
-                    if (solvedSet.has(id)) {
-                        card.classList.add('solved');
-                        badge.textContent = '✓ Opgelost';
-                        badge.className = 'status-tag tag-solved';
-                    } else {
-                        card.classList.remove('solved');
-                        badge.textContent = 'Niet opgelost';
-                        badge.className = 'status-tag tag-pending';
-                    }
-                });
-            }
-
-            function setupControls() {
-                // Schema-knop
-                const schemaBtn = document.getElementById('toggle-schema-btn');
-                const schemaPanel = document.getElementById('schema-panel');
-                schemaBtn.addEventListener('click', function () {
-                    const isHidden = schemaPanel.classList.toggle('hidden');
-                    schemaBtn.setAttribute('aria-expanded', String(!isHidden));
-                    schemaBtn.textContent = isHidden ? 'Bekijk Database-schema' : 'Verberg Database-schema';
-                });
-
-                // Per-module flag-validatie (case-insensitive)
-                document.querySelectorAll('form[data-flag-module]').forEach(function (form) {
-                    form.addEventListener('submit', function (e) {
-                        e.preventDefault();
-                        const modId = Number(form.getAttribute('data-flag-module'));
-                        const input = document.getElementById('flag-input-' + modId);
-                        const msg = document.getElementById('flag-msg-' + modId);
-                        const val = input.value.trim().toLowerCase();
-
-                        if (!val) {
-                            msg.className = 'alert alert-warning';
-                            msg.textContent = 'Vul eerst een flag in (bijv. CTF{...}).';
-                            return;
-                        }
-
-                        if (val === EXPECTED_FLAGS[modId]) {
-                            solvedSet.add(modId);
-                            saveProgress();
-                            refreshProgressUI();
-                            msg.className = 'alert alert-success';
-                            msg.textContent = 'Correct! Module ' + modId + ' is afgevinkt.';
-                        } else {
-                            msg.className = 'alert alert-danger';
-                            msg.textContent = 'Onjuiste flag voor deze module. Controleer je invoer.';
-                        }
-                    });
-                });
-
-                // Voortgang resetten
-                document.getElementById('reset-progress-btn').addEventListener('click', function () {
-                    solvedSet.clear();
-                    try {
-                        localStorage.removeItem(STORAGE_KEY);
-                    } catch (err) {
-                        // Negeer
-                    }
-                    [1, 2, 3, 4].forEach(function (id) {
-                        document.getElementById('flag-input-' + id).value = '';
-                        const msg = document.getElementById('flag-msg-' + id);
-                        msg.className = 'alert hidden';
-                        msg.textContent = '';
-                    });
-                    refreshProgressUI();
-                });
-            }
-
-            /* ---------------------------------------------------------------
-             * 8. START APPLICATIE
-             * --------------------------------------------------------------- */
-            window.addEventListener('DOMContentLoaded', function () {
-                setupModules();
-                setupControls();
-                loadProgress();
-                initDatabase();
-            });
-        })();
-    </script>
+    <!-- Externe logica (vervang eventueel door app.min.js na obfuscatie) -->
+    <script src="app.js" defer></script>
 </body>
 </html>
